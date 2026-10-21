@@ -1209,7 +1209,6 @@ function AddSongPicker({
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  const blurTimer = useRef<number | null>(null);
 
   const q = query.trim().toLowerCase();
   const results = sheets.filter(
@@ -1218,6 +1217,10 @@ function AddSongPicker({
       s.title.toLowerCase().includes(q) ||
       (s.artist?.toLowerCase().includes(q) ?? false),
   );
+  // `active` can point past the end of `results`: hovering sets it, and when
+  // the list then shrinks (more typing, or rows reflowing under a still
+  // cursor) Enter would find nothing there. Clamp at the point of use.
+  const activeIdx = Math.max(0, Math.min(active, results.length - 1));
 
   const choose = (sheetId: string) => {
     onAdd(sheetId);
@@ -1243,21 +1246,20 @@ function AddSongPicker({
           setActive(0);
         }}
         onFocus={() => setOpen(true)}
-        onBlur={() => {
-          // Delay so a click on a result registers before we close.
-          blurTimer.current = window.setTimeout(() => setOpen(false), 120);
-        }}
+        // Clicks in the results list keep focus here (see its onMouseDown),
+        // so a blur only happens when focus genuinely leaves the picker.
+        onBlur={() => setOpen(false)}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") {
             e.preventDefault();
             setOpen(true);
-            setActive((a) => Math.min(a + 1, results.length - 1));
+            setActive((a) => Math.max(0, Math.min(a + 1, results.length - 1)));
           } else if (e.key === "ArrowUp") {
             e.preventDefault();
             setActive((a) => Math.max(a - 1, 0));
           } else if (e.key === "Enter") {
             e.preventDefault();
-            if (results[active]) choose(results[active].id);
+            if (results[activeIdx]) choose(results[activeIdx].id);
           } else if (e.key === "Escape") {
             setOpen(false);
           }
@@ -1267,9 +1269,12 @@ function AddSongPicker({
       {open && (
         <ul
           className="add-song-results"
-          onMouseDown={() => {
-            // Keep the input from blurring before the click handler runs.
-            if (blurTimer.current) window.clearTimeout(blurTimer.current);
+          onMouseDown={(e) => {
+            // Keep focus in the input so it never blurs mid-click. Clearing
+            // the blur timer here wasn't enough: mousedown fires *before* the
+            // blur, so the timer was armed afterwards and closed the list
+            // (unmounting the button) on any click held longer than 120ms.
+            e.preventDefault();
           }}
         >
           {results.length === 0 ? (
@@ -1279,7 +1284,7 @@ function AddSongPicker({
               <li key={s.id}>
                 <button
                   type="button"
-                  className={`add-song-opt${i === active ? " is-active" : ""}`}
+                  className={`add-song-opt${i === activeIdx ? " is-active" : ""}`}
                   onMouseEnter={() => setActive(i)}
                   onClick={() => choose(s.id)}
                 >
