@@ -96,6 +96,9 @@ export default function App() {
   const [numberMode, setNumberModeRaw] = useState(false);
   const [editorHidden, setEditorHiddenRaw] = useState(false);
   const [presenting, setPresenting] = useState(false);
+  // Not persisted: the dock is a per-session thing, kept open while stepping
+  // through a set and closed again on the way back to the library.
+  const [spotifyOpen, setSpotifyOpen] = useState(false);
   const [split, setSplitRaw] = useState(50);
   const [annoToolbarCollapsed, setAnnoToolbarCollapsedRaw] = useState(false);
   // Wrapped setters: every change to a persisted view-state also writes
@@ -300,11 +303,16 @@ export default function App() {
         onEditorHiddenChange={setEditorHidden}
         presenting={presenting}
         onPresentingChange={setPresenting}
+        spotifyOpen={spotifyOpen}
+        onSpotifyOpenChange={setSpotifyOpen}
         split={split}
         onSplitChange={setSplit}
         annoToolbarCollapsed={annoToolbarCollapsed}
         onAnnoToolbarCollapsedChange={setAnnoToolbarCollapsed}
-        onBack={() => setView({ kind: "list" })}
+        onBack={() => {
+          setSpotifyOpen(false);
+          setView({ kind: "list" });
+        }}
         onSaved={(s) => setView({ kind: "edit", sheetId: s.id, setId: view.setId })}
         askConflict={askConflict}
       />

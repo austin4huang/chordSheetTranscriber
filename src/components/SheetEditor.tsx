@@ -119,6 +119,8 @@ interface Props {
   onEditorHiddenChange: Dispatch<SetStateAction<boolean>>;
   presenting: boolean;
   onPresentingChange: Dispatch<SetStateAction<boolean>>;
+  spotifyOpen: boolean;
+  onSpotifyOpenChange: Dispatch<SetStateAction<boolean>>;
   split: number;
   onSplitChange: Dispatch<SetStateAction<number>>;
   annoToolbarCollapsed: boolean;
@@ -137,6 +139,8 @@ export function SheetEditor({
   onEditorHiddenChange,
   presenting,
   onPresentingChange,
+  spotifyOpen,
+  onSpotifyOpenChange: setSpotifyOpen,
   split,
   onSplitChange,
   annoToolbarCollapsed,
@@ -322,7 +326,6 @@ export function SheetEditor({
   // text, so it shouldn't make the editor dirty or wait for a save), and also
   // folded into `toSave` so a later save doesn't rewrite it from `initial`.
   const [spotifyTrackId, setSpotifyTrackId] = useState(initial.spotifyTrackId);
-  const [spotifyOpen, setSpotifyOpen] = useState(false);
   const onSpotifyLink = useCallback(
     (id: string | undefined) => {
       setSpotifyTrackId(id);
