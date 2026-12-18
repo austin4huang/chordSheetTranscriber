@@ -12,7 +12,9 @@ import { parsePdfToSheets, extractEmbeddedPayload } from "../lib/pdfParser";
 import {
   exportSongRenderedPdf, exportSetRenderedPdf,
 } from "../lib/pdfExport";
-import { importChords, toChordSheet } from "../lib/chordImport";
+import {
+  importChords, importFromUgHandoff, toChordSheet, UG_HANDOFF_PREFIX,
+} from "../lib/chordImport";
 import {
   DownloadIcon, EditIcon, TrashIcon, PlusIcon, FileImportIcon, LinkIcon,
   TextImportIcon, PlayIcon, CheckIcon, XIcon, GearIcon,
@@ -27,6 +29,25 @@ interface Props {
   askConflict: AskConflict;
   askImportConfirm: AskImportConfirm;
   onOpenSettings: () => void;
+}
+
+// One-click importer for Ultimate-Guitar: run from the user's own UG tab
+// (which has already passed UG's bot check), it reads the song out of the page
+// and opens this app with it in a `#ug=` fragment — see importFromUgHandoff().
+// Mirrors extension/extract.js; keep the payload shape in sync.
+function bookmarkletHref(appUrl: string): string {
+  const src =
+    `(async()=>{try{` +
+    `const q=d=>d.querySelector(".js-store")?.getAttribute("data-content");` +
+    `let r=q(document);` +
+    `if(!r)r=q(new DOMParser().parseFromString(await(await fetch(location.href)).text(),"text/html"));` +
+    `if(!r)throw 0;` +
+    `const d=JSON.parse(r).store.page.data,t=d.tab||{},v=d.tab_view||{};` +
+    `const p={t:t.song_name,a:t.artist_name,k:v.meta?.tonality||t.tonality_name,y:t.type,c:v.wiki_tab?.content};` +
+    `const u=${JSON.stringify(appUrl + UG_HANDOFF_PREFIX)}+encodeURIComponent(JSON.stringify(p));` +
+    `window.open(u,"_blank")||(location.href=u)` +
+    `}catch(e){alert("Open an Ultimate-Guitar song page first, then click this bookmark.")}})()`;
+  return "javascript:" + encodeURIComponent(src);
 }
 
 export function SheetList({
@@ -323,6 +344,28 @@ export function SheetList({
       setImporting(false);
     }
   };
+
+  // Song handed over from the extension / bookmarklet via `#ug=…`. Clear the
+  // fragment first so a reload (or StrictMode's double effect) can't import
+  // it twice; the usual preview + conflict modals still gate the save.
+  useEffect(() => {
+    const hash = window.location.hash;
+    if (!hash.startsWith(UG_HANDOFF_PREFIX)) return;
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+    void (async () => {
+      try {
+        const imported = importFromUgHandoff(hash);
+        if (!imported) return;
+        const saved = await importMany([toChordSheet(imported)]);
+        if (saved && saved.length) onOpen(saved[0].id);
+      } catch (e) {
+        setImportError(
+          e instanceof Error ? e.message : "Couldn't import that song.",
+        );
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on mount
+  }, []);
 
   const onImportUrl = async () => {
     setImporting(true);
@@ -656,6 +699,32 @@ export function SheetList({
             <span className="url-import-hint">
               Copyrighted — for personal/licensed use; verify accuracy.
             </span>
+            {importMode === "url" && (
+              <span className="url-import-hint">
+                Skip the copy-paste: drag{" "}
+                <a
+                  className="bookmarklet"
+                  ref={(el) => {
+                    // React refuses javascript: hrefs, so set it directly.
+                    el?.setAttribute(
+                      "href",
+                      bookmarkletHref(window.location.origin + "/"),
+                    );
+                  }}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    alert(
+                      "Drag this button to your bookmarks bar, then click it " +
+                        "while viewing a song on Ultimate-Guitar.",
+                    );
+                  }}
+                  title="Drag to your bookmarks bar"
+                >
+                  ♪ Send to ChordSheet
+                </a>{" "}
+                to your bookmarks bar, then click it on any Ultimate-Guitar song.
+              </span>
+            )}
             <span className="spacer" />
             <button
               type="button"

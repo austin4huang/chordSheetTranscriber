@@ -284,6 +284,50 @@ function fromUgStore(store: any): ImportedSheet | null {
   };
 }
 
+// --- Hand-off from the browser extension / bookmarklet ---------------------
+// UG shows servers a bot check, so the one-click importers read the song out
+// of the UG tab the user already has open and open this app with it in the
+// URL fragment: `#ug=<encodeURIComponent(JSON)>`, where the JSON is
+// { t: title, a: artist, k: tonality, y: tab type, c: [ch]/[tab] content }.
+// The fragment never reaches a server. Keep this shape in sync with
+// extension/extract.js and BOOKMARKLET_SRC in SheetList.tsx.
+
+export const UG_HANDOFF_PREFIX = "#ug=";
+
+/** Parse a `#ug=` fragment. Returns null when the hash isn't a hand-off;
+ *  throws with a user-facing message when it is one but can't be used. */
+export function importFromUgHandoff(hash: string): ImportedSheet | null {
+  if (!hash.startsWith(UG_HANDOFF_PREFIX)) return null;
+  let p: unknown;
+  try {
+    p = JSON.parse(decodeURIComponent(hash.slice(UG_HANDOFF_PREFIX.length)));
+  } catch {
+    throw new Error(
+      "The song sent from Ultimate-Guitar arrived damaged — try sending it again.",
+    );
+  }
+  const o = (p && typeof p === "object" ? p : {}) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+  const sheet = fromUgStore({
+    store: {
+      page: {
+        data: {
+          tab: {
+            song_name: str(o.t),
+            artist_name: str(o.a),
+            tonality_name: str(o.k),
+            type: str(o.y),
+          },
+          tab_view: { wiki_tab: { content: str(o.c) } },
+        },
+      },
+    },
+  });
+  if (!sheet || !sheet.lines.length)
+    throw new Error("That Ultimate-Guitar page had no chord text to import.");
+  return sheet;
+}
+
 // --- "interleaved" web-copy format -----------------------------------------
 // Worship-site copies put each chord on its own line, splitting it into the
 // lyric ("Falling down in w" / "Db" / "orship"). Sections are bare lines and

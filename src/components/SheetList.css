@@ -603,9 +603,19 @@
   border-color: #2a6cdc;
   box-shadow: 0 0 0 2px rgba(42, 108, 220, 0.18);
 }
-.url-import-actions { display: flex; align-items: center; gap: 0.5rem; }
+.url-import-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .url-import-actions .spacer { flex: 1; }
 .url-import-hint { color: #999; font-size: 0.78rem; }
+.bookmarklet {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 1px dashed #8aa4d6;
+  border-radius: 999px;
+  color: #2f5fbf;
+  text-decoration: none;
+  cursor: grab;
+  white-space: nowrap;
+}
 /* Submit button — match the visual weight of the top-header Import action
    (.list-actions .btn-primary). The plain "primary" class on its own had
    no styling, so the button rendered as a default browser button. */
