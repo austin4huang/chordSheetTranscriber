@@ -107,16 +107,26 @@ function salvageUgStore(json: string): unknown {
 
 async function fetchPageHtml(url: string): Promise<string> {
   let lastErr: unknown = null;
+  let botWall = false;
   for (const wrap of PROXIES) {
     try {
       const res = await fetch(wrap(url));
-      if (!res.ok) continue;
       const text = await res.text();
-      if (text && text.includes("js-store")) return text;
+      if (res.ok && text.includes("js-store")) return text;
+      // Cloudflare's bot check ("Just a moment...") — UG refuses server-side
+      // fetches, so only a real browser can get the page.
+      if (/<title>Just a moment/i.test(text) || /challenges\.cloudflare\.com/.test(text))
+        botWall = true;
     } catch (e) {
       lastErr = e;
     }
   }
+  if (botWall)
+    throw new Error(
+      "Ultimate-Guitar blocked the automatic fetch (it shows a bot check to " +
+        "servers). Open the song in your browser, use View → Page Source, " +
+        "select all, and paste the source here instead.",
+    );
   throw new Error(
     "Couldn't fetch the page (the proxy may be down or the site blocked it). " +
       "Open the song in your browser, use View → Page Source, and paste the " +
