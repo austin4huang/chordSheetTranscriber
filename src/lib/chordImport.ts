@@ -33,15 +33,76 @@ const PROXIES = [
 const SECTION_WORDS =
   /^(intro|verse|pre[- ]?chorus|chorus|bridge|tag|outro|ending|interlude|instrumental|refrain|vamp|turnaround|hook|breakdown|solo|coda)\b/i;
 
+// Named entities UG actually emits inside lyrics/metadata. Anything not
+// listed is left verbatim rather than guessed at.
+const NAMED_ENTITIES: Record<string, string> = {
+  quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " ",
+  rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“",
+  ndash: "–", mdash: "—", hellip: "…",
+};
+
 function decodeEntities(s: string): string {
   return s
-    .replace(/&quot;/g, '"')
-    .replace(/&#0?39;/g, "'")
-    .replace(/&apos;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&#x2F;/gi, "/")
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(parseInt(d, 10)))
+    .replace(/&([a-z]+);/gi, (m, name) => NAMED_ENTITIES[name] ?? m)
     .replace(/&amp;/g, "&");
+}
+
+/** Read the JSON string literal starting at `start` (just past its opening
+ *  quote) and return its decoded value, or null if it never terminates. */
+function readJsonString(s: string, start: number): string | null {
+  for (let i = start; i < s.length; i++) {
+    if (s[i] === "\\") {
+      i++;
+      continue;
+    }
+    if (s[i] === '"') {
+      try {
+        return JSON.parse(s.slice(start - 1, i + 1));
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function firstJsonField(s: string, key: string): string | undefined {
+  const marker = `"${key}":"`;
+  const at = s.indexOf(marker);
+  if (at === -1) return undefined;
+  return readJsonString(s, at + marker.length) ?? undefined;
+}
+
+/** The store is ~1MB of JSON and only a few fields matter. When a paste
+ *  arrives damaged (copying View Source sometimes garbles an entity, e.g.
+ *  `&ququot;`), JSON.parse rejects the whole thing — so pull the fields we
+ *  need straight out of the text instead. Returns the same shape as the real
+ *  store so fromUgStore() handles both. */
+function salvageUgStore(json: string): unknown {
+  const marker = '"wiki_tab":{"content":"';
+  const at = json.indexOf(marker);
+  const content = at === -1 ? null : readJsonString(json, at + marker.length);
+  // Read metadata from the page's own `tab` object, not the first match in
+  // the store (headerMeta and the versions list carry the same keys).
+  const tabAt = json.indexOf('"tab":{"id":');
+  const tabJson = tabAt === -1 ? "" : json.slice(tabAt);
+  const type = firstJsonField(tabJson, "type");
+  if (!content && !type) return null;
+  const tab = {
+    song_name: firstJsonField(tabJson, "song_name"),
+    artist_name: firstJsonField(tabJson, "artist_name"),
+    tonality_name: firstJsonField(tabJson, "tonality_name"),
+    type,
+  };
+  return {
+    store: {
+      page: {
+        data: { tab, tab_view: content ? { wiki_tab: { content } } : {} },
+      },
+    },
+  };
 }
 
 async function fetchPageHtml(url: string): Promise<string> {
@@ -68,12 +129,17 @@ async function fetchPageHtml(url: string): Promise<string> {
 function extractUgStore(html: string): any | null {
   const m = html.match(/class="js-store"\s+data-content="([^"]*)"/);
   if (!m) return null;
+  const json = decodeEntities(m[1]);
   try {
-    return JSON.parse(decodeEntities(m[1]));
+    return JSON.parse(json);
   } catch {
-    return null;
+    return salvageUgStore(json);
   }
 }
+
+/** UG tab types that are notation files rendered by a player, with no chord
+ *  or lyric text in the page at all. */
+const NON_TEXT_TAB_TYPES = new Set(["Pro", "Power", "Official", "Video", "MuseScore"]);
 
 /** Merge a UG chord line (with [ch]…[/ch]) onto the following lyric line as
  *  inline ChordPro: "[G]I see the [Em]King". */
@@ -184,7 +250,18 @@ function fromUgStore(store: any): ImportedSheet | null {
   const data = store?.store?.page?.data;
   const tab = data?.tab ?? data?.tab_view?.meta;
   const content: string | undefined = data?.tab_view?.wiki_tab?.content;
-  if (!content) return null;
+  if (!content) {
+    const type: string | undefined = data?.tab?.type;
+    if (type && NON_TEXT_TAB_TYPES.has(type)) {
+      const label = type === "Pro" ? "Guitar Pro" : type;
+      throw new Error(
+        `This is a ${label} tab — it's a notation file with no chord text ` +
+          `to import. Open a "Chords" version of the song on Ultimate-Guitar ` +
+          `and import that instead.`,
+      );
+    }
+    return null;
+  }
   const { key, mode } = parseTonality(
     data?.tab_view?.meta?.tonality ?? tab?.tonality_name,
   );
