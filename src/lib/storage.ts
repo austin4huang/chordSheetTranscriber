@@ -1,5 +1,5 @@
 import type { ChordSheet, SheetLine } from "./types";
-import { parseChord } from "./nashville";
+import { parseChord, keyPrefersFlats } from "./nashville";
 import { newId } from "./ids";
 
 // The library lives in IndexedDB (object stores `sheets` and `sets`, keyed
@@ -19,8 +19,60 @@ export interface SongSet {
   id: string;
   name: string;
   sheetIds: string[];
+  /** The key each song is played in *for this set*, by sheet id. Separate
+   *  from the song's own `displayKey` (what "All songs" opens it in), so the
+   *  same song can sit in different keys in different sets. Filled in from
+   *  the song's key at the moment it joins the set (and, for sets that
+   *  predate this field, from the song's key when it was first loaded). */
+  keys?: Record<string, SetKey>;
   createdAt?: number;   // unset on legacy sets — fall back to updatedAt
   updatedAt: number;
+}
+
+export interface SetKey {
+  displayKey: string;
+  preferFlats: boolean;
+}
+
+/** The key a song opens in outside any set. */
+export function sheetKeyOf(sheet: ChordSheet): SetKey {
+  const displayKey = sheet.displayKey || sheet.key;
+  return {
+    displayKey,
+    preferFlats: sheet.preferFlats ?? keyPrefersFlats(displayKey),
+  };
+}
+
+/** The key a song plays in within `set` (falls back to the song's own). */
+export function setKeyOf(set: SongSet | undefined, sheet: ChordSheet): SetKey {
+  return set?.keys?.[sheet.id] ?? sheetKeyOf(sheet);
+}
+
+/** `sheet` as it appears in `set`: its display key swapped for the set's.
+ *  Used for set PDFs so they print what the set plays. */
+export function sheetInSet(set: SongSet | undefined, sheet: ChordSheet): ChordSheet {
+  return { ...sheet, ...setKeyOf(set, sheet) };
+}
+
+/** Give every song in the set a pinned key (copying the song's current key
+ *  for any that lack one) and drop entries for songs no longer in it.
+ *  Returns the same object when nothing changed. */
+function pinSetKeys(set: SongSet, sheets: ChordSheet[]): SongSet {
+  const old = set.keys ?? {};
+  const keys: Record<string, SetKey> = {};
+  let changed = !set.keys;
+  for (const id of set.sheetIds) {
+    if (old[id]) {
+      keys[id] = old[id];
+      continue;
+    }
+    const sheet = sheets.find((s) => s.id === id);
+    if (!sheet) continue; // dangling id: nothing to pin
+    keys[id] = sheetKeyOf(sheet);
+    changed = true;
+  }
+  if (Object.keys(old).some((id) => !(id in keys))) changed = true;
+  return changed ? { ...set, keys } : set;
 }
 
 export interface Stored {
@@ -173,6 +225,16 @@ async function hydrate(): Promise<void> {
       cache.sheets = sheets;
       cache.sets = sets;
     }
+    // Sets saved before per-set keys existed: pin each song at the key it's
+    // currently set to, so later changes in "All songs" don't move them.
+    // Written without bumping updatedAt — this isn't a user edit.
+    const touched: SongSet[] = [];
+    cache.sets = cache.sets.map((set) => {
+      const next = pinSetKeys(set, cache.sheets);
+      if (next !== set) touched.push(next);
+      return next;
+    });
+    if (touched.length) await idbBulkPut(db, "sets", touched);
   } catch (e) {
     console.error("Failed to hydrate storage from IndexedDB:", e);
     // Fall back to whatever's in the cache (empty by default).
@@ -255,7 +317,7 @@ export function readStore(): Stored {
  *  Clear) can await it to surface errors. */
 export function replaceStore(s: Stored, notify = true): Promise<void> {
   cache.sheets = (s.sheets ?? []).slice();
-  cache.sets = (s.sets ?? []).slice();
+  cache.sets = (s.sets ?? []).map((set) => pinSetKeys(set, cache.sheets));
   return getDb()
     .then(async (db) => {
       await idbReplaceAll(db, "sheets", cache.sheets);
@@ -307,7 +369,10 @@ export function deleteSheet(id: string): Promise<void> {
   const touched: SongSet[] = [];
   cache.sets = cache.sets.map((set) => {
     if (!set.sheetIds.includes(id)) return set;
-    const next = { ...set, sheetIds: set.sheetIds.filter((sid) => sid !== id) };
+    const next = pinSetKeys(
+      { ...set, sheetIds: set.sheetIds.filter((sid) => sid !== id) },
+      cache.sheets,
+    );
     touched.push(next);
     return next;
   });
@@ -344,7 +409,11 @@ export function replaceSheet(oldId: string, newSheet: ChordSheet): Promise<void>
       seen.add(sid);
       return true;
     });
-    const next = { ...set, sheetIds: deduped };
+    // Carry the old song's set key over to its replacement, unless the set
+    // already had the replacement (then its own key wins).
+    const keys = { ...set.keys };
+    if (keys[oldId] && !keys[newSheet.id]) keys[newSheet.id] = keys[oldId];
+    const next = pinSetKeys({ ...set, sheetIds: deduped, keys }, cache.sheets);
     touched.push(next);
     return next;
   });
@@ -367,7 +436,8 @@ export function getSet(id: string): SongSet | undefined {
 }
 
 export function saveSet(set: SongSet): Promise<void> {
-  const updated = { ...set, updatedAt: Date.now() };
+  // Songs newly added to the set are pinned at the key they're set to now.
+  const updated = { ...pinSetKeys(set, cache.sheets), updatedAt: Date.now() };
   const idx = cache.sets.findIndex((x) => x.id === set.id);
   if (idx >= 0) cache.sets[idx] = updated;
   else cache.sets.push(updated);
@@ -375,6 +445,14 @@ export function saveSet(set: SongSet): Promise<void> {
     .then((db) => idbPut(db, "sets", updated))
     .then(() => notifyWrite())
     .catch((e) => reportStorageError("saveSet", e));
+}
+
+/** Change the key one song plays in within one set. Leaves the song's own
+ *  key (and every other set) alone. */
+export function updateSetKey(setId: string, sheetId: string, key: SetKey): Promise<void> {
+  const set = cache.sets.find((s) => s.id === setId);
+  if (!set || !set.sheetIds.includes(sheetId)) return Promise.resolve();
+  return saveSet({ ...set, keys: { ...set.keys, [sheetId]: key } });
 }
 
 export function deleteSet(id: string): Promise<void> {

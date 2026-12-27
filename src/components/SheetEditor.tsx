@@ -12,6 +12,7 @@ import type { ChordSheet, Stroke, TextNote } from "../lib/types";
 import {
   linesToText, textToSheet, saveSheet, updateSheet, listSheets,
   nextUniqueTitle, replaceSheet, looksLikeChordOnly,
+  getSheet, updateSetKey, type SetKey,
 } from "../lib/storage";
 import type { AskConflict } from "../App";
 import { noteToPitchClass, keyPrefersFlats, transposeChord, splitChords } from "../lib/nashville";
@@ -99,7 +100,12 @@ function transposeEditorText(text: string, fromKey: string, toKey: string): stri
 }
 
 interface SetNav {
+  id: string;
   name: string;
+  /** The key this song plays in within the set. While the song is opened
+   *  from a set, the key controls read and write this instead of the
+   *  song's own key. */
+  songKey: SetKey;
   index: number;
   total: number;
   onPrev?: () => void;
@@ -166,14 +172,22 @@ export function SheetEditor({
   const annoKey = JSON.stringify([annotations, texts]);
   const dirty = text !== savedText || annoKey !== savedAnno;
   const setNumberMode = onNumberModeChange;
-  // Per-song persisted display key (transposed) + accidental spelling.
-  // Initialised from the saved sheet (falls back to the song's own key).
-  const [displayKey, setDisplayKey] = useState(
-    initial.displayKey || initial.key,
+  // Persisted display key (transposed) + accidental spelling. Opened from a
+  // set, it's that set's key for this song; otherwise the song's own key
+  // (falling back to the key it's written in). Captured once at mount — the
+  // editor is remounted per song.
+  const [startKey] = useState<SetKey>(() =>
+    setNav
+      ? setNav.songKey
+      : {
+          displayKey: initial.displayKey || initial.key,
+          preferFlats:
+            initial.preferFlats ?? isFlatSpelling(initial.displayKey || initial.key),
+        },
   );
-  const [preferFlats, setPreferFlats] = useState(
-    initial.preferFlats ?? isFlatSpelling(initial.displayKey || initial.key),
-  );
+  const [setId] = useState(setNav?.id);
+  const [displayKey, setDisplayKey] = useState(startKey.displayKey);
+  const [preferFlats, setPreferFlats] = useState(startKey.preferFlats);
   const setEditorHidden = onEditorHiddenChange;
   const setPresenting = onPresentingChange;
 
@@ -316,11 +330,7 @@ export function SheetEditor({
   // disturbed. Skipped on the first render (initial state already matches).
   // Seed the ref with the same values the state was initialised to so the
   // first effect run is a no-op (we only write on actual user changes).
-  const persistedKeyRef = useRef({
-    displayKey: initial.displayKey || initial.key,
-    preferFlats:
-      initial.preferFlats ?? isFlatSpelling(initial.displayKey || initial.key),
-  });
+  const persistedKeyRef = useRef(startKey);
   // Linked reference recording. Written straight through to storage on every
   // change (same reasoning as displayKey above: it isn't part of the ChordPro
   // text, so it shouldn't make the editor dirty or wait for a save), and also
@@ -350,8 +360,21 @@ export function SheetEditor({
       persistedKeyRef.current.preferFlats === preferFlats;
     if (same) return;
     persistedKeyRef.current = { displayKey, preferFlats };
-    updateSheet(initial.id, { displayKey, preferFlats });
-  }, [displayKey, preferFlats, initial.id]);
+    if (setId) updateSetKey(setId, initial.id, { displayKey, preferFlats });
+    else updateSheet(initial.id, { displayKey, preferFlats });
+  }, [displayKey, preferFlats, initial.id, setId]);
+
+  // What a Save writes as the song's own key. In a set, the key controls
+  // belong to the set, so keep whatever the song's own key is in storage.
+  const ownKey = (): SetKey => {
+    if (!setId) return { displayKey, preferFlats };
+    const stored = getSheet(initial.id) ?? initial;
+    return {
+      displayKey: stored.displayKey || stored.key,
+      preferFlats:
+        stored.preferFlats ?? isFlatSpelling(stored.displayKey || stored.key),
+    };
+  };
 
   const onSave = async () => {
     // Re-parse the latest text directly: `sheet` is built from the deferred
@@ -362,8 +385,7 @@ export function SheetEditor({
       annotations,
       texts,
       annoRef,
-      displayKey,
-      preferFlats,
+      ...ownKey(),
       spotifyTrackId,
       updatedAt: Date.now(),
     };
@@ -658,7 +680,16 @@ export function SheetEditor({
         </div>
         <div className="tb-center">
         <div className="tb-group">
-          <span className="tb-label">Key</span>
+          <span
+            className="tb-label"
+            title={
+              setId
+                ? `The key for this song in “${setNav?.name}”. Changing it here doesn't change the song's key in All songs or in other sets.`
+                : "The key this song opens in from All songs. Sets keep their own key per song."
+            }
+          >
+            {setId ? "Set key" : "Key"}
+          </span>
           <div className={`key-stepper${numberMode ? " is-off" : ""}`}>
             <button
               type="button"

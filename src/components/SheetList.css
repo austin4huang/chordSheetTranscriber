@@ -548,6 +548,13 @@
   font-size: 0.92rem;
   color: #1a1a1a;
 }
+.set-song-key {
+  font-size: 0.8rem;
+  color: #666;
+  font-variant-numeric: tabular-nums;
+  margin-right: 0.35rem;
+  white-space: nowrap;
+}
 .set-song-actions { display: inline-flex; gap: 0.15rem; }
 .set-song-actions button {
   background: transparent;

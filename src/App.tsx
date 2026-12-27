@@ -3,7 +3,7 @@ import { SheetList } from "./components/SheetList";
 import { SheetEditor } from "./components/SheetEditor";
 import { SheetRenderer } from "./components/SheetRenderer";
 import { Settings } from "./components/Settings";
-import { getSheet, getSet, whenStorageReady } from "./lib/storage";
+import { getSheet, getSet, setKeyOf, whenStorageReady } from "./lib/storage";
 import { initPersistence } from "./lib/persist";
 import { loadPrefs, getPrefs, updatePrefs, onPrefsChange } from "./lib/prefs";
 import { useModal } from "./lib/useModal";
@@ -278,7 +278,9 @@ export default function App() {
     const setNav =
       set && idx >= 0
         ? {
+            id: set.id,
             name: set.name,
+            songKey: setKeyOf(set, sheet),
             index: idx,
             total: ids.length,
             onPrev:

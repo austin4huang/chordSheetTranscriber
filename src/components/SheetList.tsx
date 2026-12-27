@@ -6,7 +6,7 @@ import type { AskConflict, AskImportConfirm, ConflictAnswer } from "../App";
 import {
   listSheets, deleteSheet, saveSheet, emptySheetWithDefaults,
   listSets, saveSet, deleteSet, createdAtOf, createdAtOfSet,
-  nextUniqueTitle,
+  nextUniqueTitle, setKeyOf, sheetInSet,
 } from "../lib/storage";
 import { parsePdfToSheets, extractEmbeddedPayload } from "../lib/pdfParser";
 import {
@@ -278,12 +278,21 @@ export function SheetList({
         return;
       }
       if (payload?.kind === "set") {
-        const saved = await importMany(payload.sheets as ChordSheet[]);
+        const incoming = payload.sheets as ChordSheet[];
+        const saved = await importMany(incoming);
         if (!saved) return;
+        // The PDF was printed in the set's keys (each embedded sheet carries
+        // its set key as displayKey), so restore those as this set's keys —
+        // even for songs that resolved to an existing copy in the library.
+        const keys: SongSet["keys"] = {};
+        saved.forEach((s, i) => {
+          if (incoming[i]) keys[s.id] = setKeyOf(undefined, incoming[i]);
+        });
         const newSet: SongSet = {
           id: newId(),
           name: payload.name || file.name.replace(/\.pdf$/i, ""),
           sheetIds: saved.map((s) => s.id),
+          keys,
           createdAt: Date.now(),
           updatedAt: Date.now(),
         };
@@ -940,7 +949,8 @@ export function SheetList({
                             set.name,
                             set.sheetIds
                               .map((id) => sheets.find((s) => s.id === id))
-                              .filter((s): s is ChordSheet => !!s),
+                              .filter((s): s is ChordSheet => !!s)
+                              .map((s) => sheetInSet(set, s)),
                           )
                         }
                       >
@@ -1021,6 +1031,20 @@ export function SheetList({
                             <button className="set-song-open" onClick={() => onOpen(sid, set.id)}>
                               {i + 1}. {titleOf(sid)}
                             </button>
+                            {(() => {
+                              const sh = sheets.find((x) => x.id === sid);
+                              if (!sh) return null;
+                              const k = setKeyOf(set, sh).displayKey;
+                              return (
+                                <span
+                                  className="set-song-key"
+                                  title="Key for this song in this set"
+                                >
+                                  {k.replace("#", "♯").replace("b", "♭")}
+                                  {sh.mode === "minor" ? "m" : ""}
+                                </span>
+                              );
+                            })()}
                             <span className="set-song-actions">
                               <button
                                 onClick={() => updateSetSheets(set, set.sheetIds.filter((_, k) => k !== i))}

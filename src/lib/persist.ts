@@ -103,7 +103,16 @@ function isSongSet(o: unknown): o is SongSet {
     typeof s.name === "string" &&
     Array.isArray(s.sheetIds) &&
     s.sheetIds.every((id) => typeof id === "string") &&
-    typeof s.updatedAt === "number"
+    typeof s.updatedAt === "number" &&
+    (s.keys === undefined ||
+      (!!s.keys &&
+        typeof s.keys === "object" &&
+        Object.values(s.keys).every(
+          (k) =>
+            !!k &&
+            typeof k.displayKey === "string" &&
+            typeof k.preferFlats === "boolean",
+        )))
   );
 }
 
